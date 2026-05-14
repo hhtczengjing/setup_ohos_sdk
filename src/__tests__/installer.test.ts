@@ -205,7 +205,7 @@ describe('Installer - Platform Fallback Compatibility', () => {
     })
 
     await expect(getDownloadUrl('5.0.0.100', 'linux-x64', 'owner', 'repo')).rejects.toThrow(
-      'Platform linux-x64 not found in version manifest for 5.0.0.100'
+      /not found in version manifest for 5\.0\.0\.100/
     )
   })
 

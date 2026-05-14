@@ -36,9 +36,14 @@ export async function getVersionManifest(
     core.debug(`Attempting to fetch manifest from: ${rawUrl}`)
     const response = await fetch(rawUrl)
 
+    core.debug(`Manifest fetch response status: ${response.status}`)
+
     if (response.ok) {
       const manifest = (await response.json()) as VersionManifest
       core.info(`Fetched manifest for version ${version} from raw GitHub URL`)
+      core.debug(
+        `Manifest platforms available: ${Object.keys(manifest.platforms).join(', ')}`
+      )
       return manifest
     }
 
@@ -52,6 +57,7 @@ export async function getVersionManifest(
 
   // Fallback to GitHub API
   try {
+    core.debug(`Falling back to GitHub API for manifest fetch`)
     const octokit = new Octokit({
       auth: process.env.GITHUB_TOKEN
     })
@@ -73,6 +79,9 @@ export async function getVersionManifest(
     const content = Buffer.from(response.data.content, 'base64').toString('utf-8')
     const manifest = JSON.parse(content) as VersionManifest
     core.info(`Fetched manifest for version ${version} from GitHub API`)
+    core.debug(
+      `Manifest platforms available: ${Object.keys(manifest.platforms).join(', ')}`
+    )
     return manifest
   } catch (error) {
     if (error instanceof Error) {

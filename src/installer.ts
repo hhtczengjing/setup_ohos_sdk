@@ -32,11 +32,21 @@ export async function getDownloadUrl(
   // Internal uses: windows-x64, linux-x64, linux-x86, macos-x64, macos-x86, macos-arm64
   const manifestPlatformName = getManifestPlatformName(platform)
 
+  core.debug(`Platform mapping: internal '${platform}' -> manifest '${manifestPlatformName}'`)
+  core.debug(`Available platforms in manifest: ${Object.keys(manifest.platforms).join(', ')}`)
+
   const platformInfo = manifest.platforms[manifestPlatformName]
 
   if (!platformInfo) {
-    throw new Error(`Platform ${platform} not found in version manifest for ${version}`)
+    const availablePlatforms = Object.keys(manifest.platforms).join(', ')
+    throw new Error(
+      `Platform '${platform}' (mapped to '${manifestPlatformName}') not found in version manifest for ${version}.\n` +
+      `Available platforms: ${availablePlatforms}`
+    )
   }
+
+  core.debug(`Download URL: ${platformInfo.downloadUrl}`)
+  core.debug(`Checksum: ${platformInfo.sha256 || 'not provided'}`)
 
   return {
     url: platformInfo.downloadUrl,
@@ -90,30 +100,36 @@ export async function downloadPackage(
   for (let attempt = 1; attempt <= retries; attempt++) {
     try {
       core.info(`Download attempt ${attempt}/${retries}`)
+      core.debug(`Starting download from: ${downloadInfo.url}`)
+
       const downloadPath = await tc.downloadTool(downloadInfo.url)
+
       core.info(`Downloaded to: ${downloadPath}`)
+      const stats = fs.statSync(downloadPath)
+      core.debug(`Downloaded file size: ${(stats.size / 1024 / 1024).toFixed(2)} MB`)
+
       return {
         path: downloadPath,
         checksum: downloadInfo.checksum
       }
     } catch (error) {
       lastError = error instanceof Error ? error : new Error(String(error))
+      core.warning(`Download attempt ${attempt} failed: ${lastError.message}`)
+
       if (attempt < retries) {
-        core.warning(
-          `Download attempt ${attempt} failed: ${lastError.message}. Retrying...`
-        )
-        // Wait before retrying (increase wait time for later attempts)
         const waitTime = 2000 * attempt
-        core.info(`Waiting ${waitTime}ms before retry...`)
+        core.info(`Waiting ${waitTime}ms before retry (attempt ${attempt}/${retries})...`)
         await new Promise(resolve => setTimeout(resolve, waitTime))
+      } else {
+        core.error(`All ${retries} download attempts failed`)
       }
     }
   }
 
   throw new Error(
-    `Failed to download SDK for version ${version} after ${retries} attempts. ` +
-      `Last error: ${lastError?.message}. ` +
-      `Download URL: ${downloadInfo.url}`
+    `Failed to download SDK for version ${version} after ${retries} attempts.\n` +
+      `URL: ${downloadInfo.url}\n` +
+      `Last error: ${lastError?.message}`
   )
 }
 
@@ -273,6 +289,12 @@ export async function installSdk(
   const commandLineToolsDir = getCommandLineToolsDir(version)
   const installBaseDir = getInstallBaseDir()
 
+  core.info(`=== SDK Installation Started ===`)
+  core.debug(`Detected platform: ${platform}`)
+  core.debug(`Target SDK version: ${version}`)
+  core.debug(`Installation base directory: ${installBaseDir}`)
+  core.debug(`Target command-line-tools directory: ${commandLineToolsDir}`)
+
   // If already installed, return the path
   if (fs.existsSync(commandLineToolsDir)) {
     core.info(`SDK already installed at ${commandLineToolsDir}`)
@@ -280,6 +302,7 @@ export async function installSdk(
   }
 
   // Download the package
+  core.info(`Starting SDK download...`)
   const downloadResult = await downloadPackage(version, platform, owner, repo)
   const downloadPath = downloadResult.path
 
@@ -291,6 +314,7 @@ export async function installSdk(
     const finalDir = path.join(installBaseDir, version)
     if (!fs.existsSync(finalDir)) {
       fs.mkdirSync(finalDir, { recursive: true })
+      core.debug(`Created directory: ${finalDir}`)
     }
 
     // Extract directly to final location
@@ -300,9 +324,9 @@ export async function installSdk(
 
     // Check what was actually extracted
     const extractedContents = fs.readdirSync(extractedPath)
-    core.info(`Extracted contents: ${extractedContents.join(', ')}`)
-    core.info(`Extracted path: ${extractedPath}`)
-    core.info(`Expected final path: ${commandLineToolsDir}`)
+    core.debug(`Extracted contents: ${extractedContents.join(', ')}`)
+    core.debug(`Extracted path: ${extractedPath}`)
+    core.debug(`Expected final path: ${commandLineToolsDir}`)
 
     // Handle different extraction scenarios
     // On Windows: tc.extractZip() might return the command-line-tools directory directly
@@ -332,6 +356,7 @@ export async function installSdk(
 
       // Rename the nested directory to the final location
       fs.renameSync(possibleNestedDir, commandLineToolsDir)
+      core.debug(`Moved: ${possibleNestedDir} -> ${commandLineToolsDir}`)
     } else if (normalizedExtractedPath !== normalizedCommandLineToolsDir && fs.existsSync(extractedPath)) {
       // Case 2: Extracted to a parent directory, but no nested command-line-tools found
       // This might be the direct structure - verify that required directories exist
@@ -358,10 +383,12 @@ export async function installSdk(
     // Set executable permissions
     await setExecutablePermissions(commandLineToolsDir)
 
-    core.info(`SDK installed successfully at ${commandLineToolsDir}`)
+    core.info(`=== SDK Installation Completed Successfully ===`)
+    core.info(`SDK installed at: ${commandLineToolsDir}`)
     return commandLineToolsDir
   } catch (error) {
     // Clean up on failure
+    core.error(`SDK installation failed, cleaning up...`)
     fs.rmSync(path.join(installBaseDir, version), { recursive: true, force: true })
     throw error
   }

@@ -251,10 +251,16 @@ async function getDownloadUrl(version, platform, owner, repo) {
     // Manifest uses: windows-x64, linux-x64, mac-x64, mac-arm64
     // Internal uses: windows-x64, linux-x64, linux-x86, macos-x64, macos-x86, macos-arm64
     const manifestPlatformName = getManifestPlatformName(platform);
+    core.debug(`Platform mapping: internal '${platform}' -> manifest '${manifestPlatformName}'`);
+    core.debug(`Available platforms in manifest: ${Object.keys(manifest.platforms).join(', ')}`);
     const platformInfo = manifest.platforms[manifestPlatformName];
     if (!platformInfo) {
-        throw new Error(`Platform ${platform} not found in version manifest for ${version}`);
+        const availablePlatforms = Object.keys(manifest.platforms).join(', ');
+        throw new Error(`Platform '${platform}' (mapped to '${manifestPlatformName}') not found in version manifest for ${version}.\n` +
+            `Available platforms: ${availablePlatforms}`);
     }
+    core.debug(`Download URL: ${platformInfo.downloadUrl}`);
+    core.debug(`Checksum: ${platformInfo.sha256 || 'not provided'}`);
     return {
         url: platformInfo.downloadUrl,
         checksum: platformInfo.sha256
@@ -286,8 +292,11 @@ async function downloadPackage(version, platform, owner, repo, retries = 3) {
     for (let attempt = 1; attempt <= retries; attempt++) {
         try {
             core.info(`Download attempt ${attempt}/${retries}`);
+            core.debug(`Starting download from: ${downloadInfo.url}`);
             const downloadPath = await tc.downloadTool(downloadInfo.url);
             core.info(`Downloaded to: ${downloadPath}`);
+            const stats = fs.statSync(downloadPath);
+            core.debug(`Downloaded file size: ${(stats.size / 1024 / 1024).toFixed(2)} MB`);
             return {
                 path: downloadPath,
                 checksum: downloadInfo.checksum
@@ -295,18 +304,20 @@ async function downloadPackage(version, platform, owner, repo, retries = 3) {
         }
         catch (error) {
             lastError = error instanceof Error ? error : new Error(String(error));
+            core.warning(`Download attempt ${attempt} failed: ${lastError.message}`);
             if (attempt < retries) {
-                core.warning(`Download attempt ${attempt} failed: ${lastError.message}. Retrying...`);
-                // Wait before retrying (increase wait time for later attempts)
                 const waitTime = 2000 * attempt;
-                core.info(`Waiting ${waitTime}ms before retry...`);
+                core.info(`Waiting ${waitTime}ms before retry (attempt ${attempt}/${retries})...`);
                 await new Promise(resolve => setTimeout(resolve, waitTime));
+            }
+            else {
+                core.error(`All ${retries} download attempts failed`);
             }
         }
     }
-    throw new Error(`Failed to download SDK for version ${version} after ${retries} attempts. ` +
-        `Last error: ${lastError?.message}. ` +
-        `Download URL: ${downloadInfo.url}`);
+    throw new Error(`Failed to download SDK for version ${version} after ${retries} attempts.\n` +
+        `URL: ${downloadInfo.url}\n` +
+        `Last error: ${lastError?.message}`);
 }
 /**
  * Verify the downloaded package checksum (SHA256)
@@ -429,12 +440,18 @@ async function setExecutablePermissions(commandLineToolsDir) {
 async function installSdk(version, platform, owner, repo) {
     const commandLineToolsDir = (0, utils_1.getCommandLineToolsDir)(version);
     const installBaseDir = (0, utils_1.getInstallBaseDir)();
+    core.info(`=== SDK Installation Started ===`);
+    core.debug(`Detected platform: ${platform}`);
+    core.debug(`Target SDK version: ${version}`);
+    core.debug(`Installation base directory: ${installBaseDir}`);
+    core.debug(`Target command-line-tools directory: ${commandLineToolsDir}`);
     // If already installed, return the path
     if (fs.existsSync(commandLineToolsDir)) {
         core.info(`SDK already installed at ${commandLineToolsDir}`);
         return commandLineToolsDir;
     }
     // Download the package
+    core.info(`Starting SDK download...`);
     const downloadResult = await downloadPackage(version, platform, owner, repo);
     const downloadPath = downloadResult.path;
     try {
@@ -444,6 +461,7 @@ async function installSdk(version, platform, owner, repo) {
         const finalDir = path.join(installBaseDir, version);
         if (!fs.existsSync(finalDir)) {
             fs.mkdirSync(finalDir, { recursive: true });
+            core.debug(`Created directory: ${finalDir}`);
         }
         // Extract directly to final location
         // This preserves symlinks on Linux/macOS
@@ -451,9 +469,9 @@ async function installSdk(version, platform, owner, repo) {
         const extractedPath = await extractPackage(downloadPath, platform, finalDir);
         // Check what was actually extracted
         const extractedContents = fs.readdirSync(extractedPath);
-        core.info(`Extracted contents: ${extractedContents.join(', ')}`);
-        core.info(`Extracted path: ${extractedPath}`);
-        core.info(`Expected final path: ${commandLineToolsDir}`);
+        core.debug(`Extracted contents: ${extractedContents.join(', ')}`);
+        core.debug(`Extracted path: ${extractedPath}`);
+        core.debug(`Expected final path: ${commandLineToolsDir}`);
         // Handle different extraction scenarios
         // On Windows: tc.extractZip() might return the command-line-tools directory directly
         // On Linux/macOS: unzip might extract to a parent directory with command-line-tools inside
@@ -475,6 +493,7 @@ async function installSdk(version, platform, owner, repo) {
             }
             // Rename the nested directory to the final location
             fs.renameSync(possibleNestedDir, commandLineToolsDir);
+            core.debug(`Moved: ${possibleNestedDir} -> ${commandLineToolsDir}`);
         }
         else if (normalizedExtractedPath !== normalizedCommandLineToolsDir && fs.existsSync(extractedPath)) {
             // Case 2: Extracted to a parent directory, but no nested command-line-tools found
@@ -501,11 +520,13 @@ async function installSdk(version, platform, owner, repo) {
         await verifySdkStructure(commandLineToolsDir);
         // Set executable permissions
         await setExecutablePermissions(commandLineToolsDir);
-        core.info(`SDK installed successfully at ${commandLineToolsDir}`);
+        core.info(`=== SDK Installation Completed Successfully ===`);
+        core.info(`SDK installed at: ${commandLineToolsDir}`);
         return commandLineToolsDir;
     }
     catch (error) {
         // Clean up on failure
+        core.error(`SDK installation failed, cleaning up...`);
         fs.rmSync(path.join(installBaseDir, version), { recursive: true, force: true });
         throw error;
     }
@@ -674,9 +695,11 @@ async function getVersionManifest(version, owner, repo) {
     try {
         core.debug(`Attempting to fetch manifest from: ${rawUrl}`);
         const response = await fetch(rawUrl);
+        core.debug(`Manifest fetch response status: ${response.status}`);
         if (response.ok) {
             const manifest = (await response.json());
             core.info(`Fetched manifest for version ${version} from raw GitHub URL`);
+            core.debug(`Manifest platforms available: ${Object.keys(manifest.platforms).join(', ')}`);
             return manifest;
         }
         if (response.status === 404) {
@@ -689,6 +712,7 @@ async function getVersionManifest(version, owner, repo) {
     }
     // Fallback to GitHub API
     try {
+        core.debug(`Falling back to GitHub API for manifest fetch`);
         const octokit = new rest_1.Octokit({
             auth: process.env.GITHUB_TOKEN
         });
@@ -706,6 +730,7 @@ async function getVersionManifest(version, owner, repo) {
         const content = Buffer.from(response.data.content, 'base64').toString('utf-8');
         const manifest = JSON.parse(content);
         core.info(`Fetched manifest for version ${version} from GitHub API`);
+        core.debug(`Manifest platforms available: ${Object.keys(manifest.platforms).join(', ')}`);
         return manifest;
     }
     catch (error) {
