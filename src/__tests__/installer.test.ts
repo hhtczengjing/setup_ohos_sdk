@@ -136,13 +136,13 @@ describe('Installer - Platform Fallback Compatibility', () => {
           packageName: 'commandline-tools-linux-x64-5.0.0.100.zip',
           sha256: 'abc123'
         },
-        'mac-x64': {
-          downloadUrl: 'https://example.com/mac-x64.zip',
-          packageName: 'commandline-tools-mac-x64-5.0.0.100.zip'
+        'macos-x86': {
+          downloadUrl: 'https://example.com/macos-x86.zip',
+          packageName: 'commandline-tools-macos-x86-5.0.0.100.zip'
         },
-        'mac-arm64': {
-          downloadUrl: 'https://example.com/mac-arm64.zip',
-          packageName: 'commandline-tools-mac-arm64-5.0.0.100.zip'
+        'macos-arm64': {
+          downloadUrl: 'https://example.com/macos-arm64.zip',
+          packageName: 'commandline-tools-macos-arm64-5.0.0.100.zip'
         }
       }
     })
@@ -154,7 +154,7 @@ describe('Installer - Platform Fallback Compatibility', () => {
   })
 
   it('should fall back from macos-x64 to macos-x86 when platform not found', async () => {
-    // Mock manifest with only mac-x64 (both macos-x64 and macos-x86 map to it)
+    // Mock manifest with only macos-x86 (both macos-x64 and macos-x86 map to it)
     getVersionManifestData.mockResolvedValue({
       buildVersion: '5.0.0.100',
       platforms: {
@@ -166,21 +166,21 @@ describe('Installer - Platform Fallback Compatibility', () => {
           downloadUrl: 'https://example.com/linux-x64.zip',
           packageName: 'commandline-tools-linux-x64-5.0.0.100.zip'
         },
-        'mac-x64': {
-          downloadUrl: 'https://example.com/mac-x64.zip',
-          packageName: 'commandline-tools-mac-x64-5.0.0.100.zip',
+        'macos-x86': {
+          downloadUrl: 'https://example.com/macos-x86.zip',
+          packageName: 'commandline-tools-macos-x86-5.0.0.100.zip',
           sha256: 'def456'
         },
-        'mac-arm64': {
-          downloadUrl: 'https://example.com/mac-arm64.zip',
-          packageName: 'commandline-tools-mac-arm64-5.0.0.100.zip'
+        'macos-arm64': {
+          downloadUrl: 'https://example.com/macos-arm64.zip',
+          packageName: 'commandline-tools-macos-arm64-5.0.0.100.zip'
         }
       }
     })
 
     const result = await getDownloadUrl('5.0.0.100', 'macos-x64', 'owner', 'repo')
 
-    expect(result.url).toBe('https://example.com/mac-x64.zip')
+    expect(result.url).toBe('https://example.com/macos-x86.zip')
     expect(result.checksum).toBe('def456')
   })
 
@@ -193,13 +193,13 @@ describe('Installer - Platform Fallback Compatibility', () => {
           downloadUrl: 'https://example.com/windows-x64.zip',
           packageName: 'commandline-tools-windows-x64-5.0.0.100.zip'
         },
-        'mac-x64': {
-          downloadUrl: 'https://example.com/mac-x64.zip',
-          packageName: 'commandline-tools-mac-x64-5.0.0.100.zip'
+        'macos-x86': {
+          downloadUrl: 'https://example.com/macos-x86.zip',
+          packageName: 'commandline-tools-macos-x86-5.0.0.100.zip'
         },
-        'mac-arm64': {
-          downloadUrl: 'https://example.com/mac-arm64.zip',
-          packageName: 'commandline-tools-mac-arm64-5.0.0.100.zip'
+        'macos-arm64': {
+          downloadUrl: 'https://example.com/macos-arm64.zip',
+          packageName: 'commandline-tools-macos-arm64-5.0.0.100.zip'
         }
       }
     })
@@ -223,13 +223,13 @@ describe('Installer - Platform Fallback Compatibility', () => {
           packageName: 'commandline-tools-linux-x64-5.0.0.100.zip',
           sha256: 'xyz789'
         },
-        'mac-x64': {
-          downloadUrl: 'https://example.com/mac-x64.zip',
-          packageName: 'commandline-tools-mac-x64-5.0.0.100.zip'
+        'macos-x86': {
+          downloadUrl: 'https://example.com/macos-x86.zip',
+          packageName: 'commandline-tools-macos-x86-5.0.0.100.zip'
         },
-        'mac-arm64': {
-          downloadUrl: 'https://example.com/mac-arm64.zip',
-          packageName: 'commandline-tools-mac-arm64-5.0.0.100.zip'
+        'macos-arm64': {
+          downloadUrl: 'https://example.com/macos-arm64.zip',
+          packageName: 'commandline-tools-macos-arm64-5.0.0.100.zip'
         }
       }
     })

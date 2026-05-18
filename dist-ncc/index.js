@@ -274,9 +274,9 @@ function getManifestPlatformName(platform) {
         'windows-x64': 'windows-x64',
         'linux-x64': 'linux-x64',
         'linux-x86': 'linux-x64', // Fallback to linux-x64
-        'macos-x64': 'mac-x64',
-        'macos-x86': 'mac-x64', // Fallback to mac-x64
-        'macos-arm64': 'mac-arm64'
+        'macos-x64': 'macos-x86', // Map to macos-x86 in manifest
+        'macos-x86': 'macos-x86',
+        'macos-arm64': 'macos-arm64'
     };
     return platformMap[platform];
 }
