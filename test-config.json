@@ -1,0 +1,39 @@
+{
+  "description": "Test configuration for ohos_command_line_tools repository integration",
+  "repositories": [
+    {
+      "name": "Official OpenHarmony Repository",
+      "owner": "openharmony",
+      "repo": "ohos_command_line_tools",
+      "notes": "Official OpenHarmony repository (may have different manifest structure)"
+    },
+    {
+      "name": "Community Fork - hhtczengjing",
+      "owner": "hhtczengjing",
+      "repo": "ohos_command_line_tools",
+      "notes": "Verified to have correct platform names: windows-x64, linux-x64, macos-x86, macos-arm64",
+      "testVersions": [
+        {
+          "version": "6.1.0.830",
+          "platforms": ["windows-x64", "linux-x64", "macos-x86", "macos-arm64"],
+          "verified": true
+        }
+      ]
+    }
+  ],
+  "platformMapping": {
+    "description": "How internal platform names map to manifest platform names",
+    "windows-x64": "windows-x64",
+    "linux-x64": "linux-x64",
+    "linux-x86": "linux-x64 (fallback)",
+    "macos-x64": "macos-x86",
+    "macos-x86": "macos-x86",
+    "macos-arm64": "macos-arm64"
+  },
+  "testInstructions": "Run integration tests to verify real manifest structure:",
+  "commands": {
+    "test": "npm test",
+    "test:integration": "npm test -- integration.test.ts",
+    "verify:manifest": "curl -s https://raw.githubusercontent.com/hhtczengjing/ohos_command_line_tools/master/versions/6.1.0.830.json | jq '.platforms | keys'"
+  }
+}
