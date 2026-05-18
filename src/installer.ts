@@ -340,44 +340,40 @@ export async function installSdk(
     const possibleNestedDir = path.join(extractedPath, 'command-line-tools')
     const normalizedPossibleNestedDir = normalizeForComparison(possibleNestedDir)
 
-    const isNestedStructure =
-      fs.existsSync(possibleNestedDir) &&
-      normalizedPossibleNestedDir !== normalizedCommandLineToolsDir &&
-      normalizedExtractedPath !== normalizedCommandLineToolsDir
+    // Check if the nested directory exists and is different from target
+    const hasNestedDir = fs.existsSync(possibleNestedDir)
 
-    if (isNestedStructure) {
+    core.debug(`Has nested command-line-tools: ${hasNestedDir}`)
+    core.debug(`Normalized extracted: ${normalizedExtractedPath}`)
+    core.debug(`Normalized target: ${normalizedCommandLineToolsDir}`)
+    core.debug(`Normalized nested: ${normalizedPossibleNestedDir}`)
+
+    if (hasNestedDir && normalizedPossibleNestedDir !== normalizedCommandLineToolsDir) {
       // Case 1: Nested structure - need to flatten
-      core.info('Flattening nested command-line-tools directory...')
+      core.info('Detected nested command-line-tools directory structure')
 
-      // Remove existing directory if it exists
-      if (fs.existsSync(commandLineToolsDir)) {
-        fs.rmSync(commandLineToolsDir, { recursive: true, force: true })
-      }
+      // Verify the nested directory has SDK structure before moving
+      const nestedBin = path.join(possibleNestedDir, 'bin')
+      const nestedSdk = path.join(possibleNestedDir, 'sdk')
 
-      // Rename the nested directory to the final location
-      fs.renameSync(possibleNestedDir, commandLineToolsDir)
-      core.debug(`Moved: ${possibleNestedDir} -> ${commandLineToolsDir}`)
-    } else if (normalizedExtractedPath !== normalizedCommandLineToolsDir && fs.existsSync(extractedPath)) {
-      // Case 2: Extracted to a parent directory, but no nested command-line-tools found
-      // This might be the direct structure - verify that required directories exist
-      core.info('Verifying extraction result...')
-      if (!fs.existsSync(commandLineToolsDir)) {
-        // Try to use the extracted path as the command-line-tools directory
-        core.info(`Using extracted path as command-line-tools directory`)
-        // The verification step will check if this is valid
+      if (fs.existsSync(nestedBin) || fs.existsSync(nestedSdk)) {
+        core.info('Flattening nested command-line-tools directory...')
+
+        // Remove existing directory if it exists
+        if (fs.existsSync(commandLineToolsDir)) {
+          fs.rmSync(commandLineToolsDir, { recursive: true, force: true })
+        }
+
+        // Rename the nested directory to the final location
+        fs.renameSync(possibleNestedDir, commandLineToolsDir)
+        core.debug(`Moved: ${possibleNestedDir} -> ${commandLineToolsDir}`)
       }
     } else if (normalizedExtractedPath === normalizedCommandLineToolsDir) {
-      // Case 3: Already at the correct location (likely Windows with tc.extractZip)
+      // Case 2: Already at the correct location (likely Windows with tc.extractZip)
       core.info('SDK extracted directly to final location')
-    } else {
-      // Case 4: Something unexpected
-      core.warning(`Unexpected extraction result`)
-      core.warning(`Extracted path: ${extractedPath}`)
-      core.warning(`Expected final path: ${commandLineToolsDir}`)
-      core.warning(`Available contents: ${extractedContents.join(', ')}`)
     }
 
-    // Verify the structure
+    // Verify the structure at the command line tools directory
     await verifySdkStructure(commandLineToolsDir)
 
     // Set executable permissions
