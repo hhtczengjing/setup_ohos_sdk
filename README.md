@@ -22,7 +22,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Setup HarmonyOS Next SDK
         uses: hhtczengjing/setup-ohos-sdk@v1
@@ -43,12 +43,12 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Setup HarmonyOS Next SDK
         uses: hhtczengjing/setup-ohos-sdk@v1
         with:
-          version: '5.0.11.100'
+          version: '6.1.0.830'
 
       - name: Build
         run: echo "Using SDK ${{ env.COMMANDLINE_TOOLS_VERSION }}"
@@ -64,7 +64,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Setup HarmonyOS Next SDK
         id: setup-sdk
@@ -81,7 +81,8 @@ jobs:
 
 | Input | Description | Required | Default |
 |-------|-------------|----------|---------|
-| `version` | HarmonyOS Next SDK version (e.g., `5.0.11.100`). If not specified, uses the latest version. | No | (latest) |
+| `version` | HarmonyOS Next SDK version (e.g., `6.1.0.830`). If not specified, uses the latest version. | No | (latest) |
+| `github-token` | Token used for authenticated GitHub API fallback when fetching manifests. | No | `${{ github.token }}` |
 
 ## Outputs
 
@@ -96,9 +97,10 @@ jobs:
 The action automatically sets the following environment variables for use in subsequent steps:
 
 ```bash
-COMMANDLINE_TOOLS_VERSION    # SDK version (e.g., 5.0.11.100)
+COMMANDLINE_TOOLS_VERSION    # SDK version (e.g., 6.1.0.830)
 COMMANDLINE_TOOL_DIR         # Full path to command-line tools
 HOS_SDK_HOME                 # SDK directory
+DEVECO_SDK_HOME              # SDK directory used by hvigor/DevEco tooling
 HDC_HOME                     # HDC toolchain directory
 NODE_HOME                    # Internal Node.js directory
 PATH                         # Updated to include SDK binaries
@@ -116,7 +118,8 @@ PATH                         # Updated to include SDK binaries
 ## Supported Platforms
 
 - Windows 64-bit (x64)
-- Linux X86 64-bit (x64)
+- Linux x86_64 (x64)
+- Linux ARM64 (when the selected version provides `linux-arm64`)
 - macOS Intel (x64)
 - macOS Apple Silicon (ARM64)
 
@@ -125,14 +128,15 @@ PATH                         # Updated to include SDK binaries
 The action automatically caches the SDK after the first installation. This significantly speeds up subsequent workflow runs:
 
 - **Cache Key**: `ohos-sdk-{version}-{platform}`
-- **Cache Location**: GitHub Actions tool cache directory
+- **Install Location**: `~/ohos/{version}/command-line-tools`
+- **Cache Storage**: GitHub Actions cache (via `@actions/cache`); this is separate from the runner tool cache directory
 
 ## SDK Source
 
 This action downloads HarmonyOS Next SDK from:
 - **Repository**: https://github.com/hhtczengjing/ohos_command_line_tools
 - **Version Source**: VERSION file and versions/{version}.json manifests
-- **Package Format**: `.zip` for all platforms
+- **Package Format**: platform-specific `.zip` packages. Releases that only publish a unified `harmonyos` `.tar.gz` package are not supported.
 - **Package Naming**: `commandline-tools-{platform}-{version}.zip`
 
 ## Examples
@@ -151,12 +155,12 @@ jobs:
     runs-on: ${{ matrix.os }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Setup HarmonyOS Next SDK
         uses: hhtczengjing/setup-ohos-sdk@v1
         with:
-          version: '5.0.11.100'
+          version: '6.1.0.830'
 
       - name: Build App
         run: |
@@ -174,11 +178,11 @@ jobs:
   build:
     strategy:
       matrix:
-        sdk-version: ['5.0.11.100', '5.0.10.0']
+        sdk-version: ['6.1.0.830', '6.1.1.460']
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Setup HarmonyOS Next SDK v${{ matrix.sdk-version }}
         uses: hhtczengjing/setup-ohos-sdk@v1
@@ -195,7 +199,7 @@ jobs:
 
 This typically means the specified version doesn't exist in the ohos_command_line_tools repository. Verify:
 - The version format is correct (X.X.X.X)
-- The version actually exists in https://github.com/hhtczengjing/ohos_command_line_tools/tree/main/versions
+- The version actually exists in https://github.com/hhtczengjing/ohos_command_line_tools/tree/master/versions
 - Your internet connection is working
 
 ### SDK structure verification failed

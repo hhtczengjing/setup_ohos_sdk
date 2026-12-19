@@ -4,7 +4,6 @@
 
 import {
   VersionManifest,
-  PlatformInfo,
   getVersionManifest,
   getLatestVersionNumber,
   resolveVersionManifest
@@ -56,19 +55,31 @@ describe('Integration - Manifest and Version', () => {
   })
 
   describe('Real manifest integration (hhtczengjing/ohos_command_line_tools)', () => {
-    it('should verify correct platform names in real manifest', async () => {
-      // This test uses the actual hhtczengjing repository fork
-      // which has the correct manifest structure
-      try {
-        const manifest = await getVersionManifest(
-          '6.1.0.830',
-          'hhtczengjing',
-          'ohos_command_line_tools'
-        )
+    const owner = process.env.TEST_REPO_OWNER || 'hhtczengjing'
+    const repo = process.env.TEST_REPO_NAME || 'ohos_command_line_tools'
+    const version = process.env.TEST_VERSION || '6.1.0.830'
 
-        // Verify manifest has correct platform names (macos-x86, macos-arm64)
-        // NOT (mac-x64, mac-arm64)
-        expect(manifest.buildVersion).toBe('6.1.0.830')
+    it('should verify correct platform names in real manifest', async () => {
+      let manifest: VersionManifest
+
+      // Only the network fetch is allowed to skip this test. Assertions below
+      // must always fail the suite if the real manifest has the wrong shape.
+      try {
+        manifest = await getVersionManifest(version, owner, repo)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        console.log('Real manifest test skipped (manifest unavailable):', message)
+        return
+      }
+
+      expect(manifest.buildVersion).toBe(version)
+      expect(Object.keys(manifest.platforms).length).toBeGreaterThan(0)
+
+      for (const platform of Object.values(manifest.platforms)) {
+        expect(platform.downloadUrl).toMatch(/^https:\/\//)
+      }
+
+      if (version === '6.1.0.830') {
         expect(manifest.platforms['windows-x64']).toBeDefined()
         expect(manifest.platforms['linux-x64']).toBeDefined()
         expect(manifest.platforms['macos-x86']).toBeDefined()
@@ -77,11 +88,7 @@ describe('Integration - Manifest and Version', () => {
         // Verify incorrect old names are NOT present
         expect(manifest.platforms['mac-x64']).toBeUndefined()
         expect(manifest.platforms['mac-arm64']).toBeUndefined()
-      } catch (error) {
-        // Network error is acceptable in test environment
-        const message = error instanceof Error ? error.message : String(error)
-        console.log('Real manifest test skipped (network unavailable):', message)
       }
-    }, 30000) // 30 second timeout for network request
+    }, 60000) // Allow raw + API fallback and retries
   })
 })

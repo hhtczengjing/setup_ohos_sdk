@@ -24,6 +24,7 @@ The manifest uses specific platform names that differ from internal naming:
 |---------------|---------------|-------|
 | `windows-x64` | `windows-x64` | Direct mapping |
 | `linux-x64` | `linux-x64` | Direct mapping |
+| `linux-arm64` | `linux-arm64` | Direct mapping (when published) |
 | `linux-x86` | `linux-x64` | Fallback to x64 |
 | `macos-x64` | `macos-x86` | Maps to x86 variant |
 | `macos-x86` | `macos-x86` | Direct mapping |

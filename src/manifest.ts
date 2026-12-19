@@ -1,5 +1,4 @@
 import * as core from '@actions/core'
-import { Octokit } from '@octokit/rest'
 
 /**
  * Platform information in the version manifest
@@ -20,64 +19,227 @@ export interface VersionManifest {
   }
 }
 
+const FETCH_TIMEOUT_MS = 20000
+const RAW_BRANCHES = ['master', 'main']
+const manifestCache = new Map<string, VersionManifest>()
+
+interface FetchTextResult {
+  ok: boolean
+  status: number
+  text: string
+}
+
 /**
- * Get version manifest from ohos_command_line_tools repository
- * Tries direct URL first, falls back to GitHub API
+ * Fetch a small text/JSON resource with a timeout that also covers reading
+ * the response body.
+ */
+async function fetchText(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs: number = FETCH_TIMEOUT_MS
+): Promise<FetchTextResult> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+
+  try {
+    const response = await fetch(url, { ...init, signal: controller.signal })
+    const text = await response.text()
+    return { ok: response.ok, status: response.status, text }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function fetchTextWithRetry(
+  url: string,
+  init: RequestInit = {},
+  attempts: number = 2
+): Promise<FetchTextResult> {
+  let lastError: Error | undefined
+
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      const result = await fetchText(url, init)
+
+      // Retry transient server errors, but not 404s or permission errors.
+      if (result.status >= 500 && attempt < attempts) {
+        throw new Error(`HTTP ${result.status}`)
+      }
+
+      return result
+    } catch (error) {
+      lastError = error instanceof Error ? error : new Error(String(error))
+
+      if (attempt < attempts) {
+        await new Promise(resolve => setTimeout(resolve, 500 * attempt))
+      }
+    }
+  }
+
+  throw lastError ?? new Error('Request failed')
+}
+
+function getGitHubApiHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {
+    Accept: 'application/vnd.github+json',
+    'User-Agent': 'setup-ohos-sdk',
+    'X-GitHub-Api-Version': '2022-11-28'
+  }
+
+  const token = process.env.GITHUB_TOKEN
+  if (token) {
+    headers.Authorization = `Bearer ${token}`
+  }
+
+  return headers
+}
+
+/**
+ * Try to read a file from raw.githubusercontent.com on the common default
+ * branch names. Returns undefined when every raw attempt fails.
+ */
+async function fetchRawFile(
+  owner: string,
+  repo: string,
+  filePath: string
+): Promise<string | undefined> {
+  for (const branch of RAW_BRANCHES) {
+    const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${filePath}`
+
+    try {
+      core.debug(`Attempting to fetch ${filePath} from: ${rawUrl}`)
+      const response = await fetchTextWithRetry(rawUrl)
+
+      if (response.ok) {
+        return response.text
+      }
+
+      if (response.status !== 404) {
+        core.debug(`Raw request failed with HTTP ${response.status}; trying next source`)
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      core.debug(`Failed to fetch from raw URL: ${message}. Trying next source...`)
+    }
+  }
+
+  return undefined
+}
+
+/**
+ * Read a file through the GitHub contents API.
+ */
+async function fetchFileFromGitHubApi(
+  owner: string,
+  repo: string,
+  filePath: string
+): Promise<string> {
+  const encodedPath = filePath.split('/').map(encodeURIComponent).join('/')
+  const url = `https://api.github.com/repos/${owner}/${repo}/contents/${encodedPath}`
+
+  const response = await fetchTextWithRetry(url, {
+    headers: getGitHubApiHeaders()
+  })
+
+  if (!response.ok) {
+    throw new Error(
+      `GitHub API request failed with HTTP ${response.status}: ${response.text.slice(0, 200)}`
+    )
+  }
+
+  let data: unknown
+  try {
+    data = JSON.parse(response.text)
+  } catch {
+    throw new Error('GitHub API returned invalid JSON')
+  }
+
+  if (Array.isArray(data)) {
+    throw new Error(`Expected a file, got directory`)
+  }
+
+  const file = data as { type?: string; content?: string }
+  if (file.type !== 'file') {
+    throw new Error(`Expected a file, got ${file.type ?? 'unknown response'}`)
+  }
+
+  if (!file.content) {
+    throw new Error('GitHub API response did not include file content')
+  }
+
+  return Buffer.from(file.content, 'base64').toString('utf-8')
+}
+
+function parseManifest(text: string, version: string): VersionManifest {
+  let manifest: VersionManifest
+
+  try {
+    manifest = JSON.parse(text) as VersionManifest
+  } catch {
+    throw new Error(`Version ${version} manifest is not valid JSON`)
+  }
+
+  if (
+    !manifest ||
+    typeof manifest !== 'object' ||
+    !manifest.platforms ||
+    typeof manifest.platforms !== 'object' ||
+    Array.isArray(manifest.platforms)
+  ) {
+    throw new Error(`Version ${version} manifest is missing a valid "platforms" object`)
+  }
+
+  return manifest
+}
+
+function getManifestCacheKey(owner: string, repo: string, version: string): string {
+  return `${owner}/${repo}/${version}`
+}
+
+/**
+ * Clear the in-memory manifest cache (primarily useful for tests).
+ */
+export function clearManifestCache(): void {
+  manifestCache.clear()
+}
+
+/**
+ * Get version manifest from ohos_command_line_tools repository.
+ * Tries raw URLs first, then falls back to the GitHub API.
  */
 export async function getVersionManifest(
   version: string,
   owner: string,
   repo: string
 ): Promise<VersionManifest> {
-  // Try direct GitHub raw content URL first
-  const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/master/versions/${version}.json`
+  const cacheKey = getManifestCacheKey(owner, repo, version)
+  const cached = manifestCache.get(cacheKey)
+  if (cached) {
+    core.debug(`Using in-memory manifest for ${version}`)
+    return cached
+  }
 
-  try {
-    core.debug(`Attempting to fetch manifest from: ${rawUrl}`)
-    const response = await fetch(rawUrl)
+  const rawText = await fetchRawFile(owner, repo, `versions/${version}.json`)
 
-    core.debug(`Manifest fetch response status: ${response.status}`)
-
-    if (response.ok) {
-      const manifest = (await response.json()) as VersionManifest
+  if (rawText !== undefined) {
+    try {
+      const manifest = parseManifest(rawText, version)
+      manifestCache.set(cacheKey, manifest)
       core.info(`Fetched manifest for version ${version} from raw GitHub URL`)
       core.debug(
         `Manifest platforms available: ${Object.keys(manifest.platforms).join(', ')}`
       )
       return manifest
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      core.debug(`Raw manifest was invalid: ${message}. Trying GitHub API...`)
     }
-
-    if (response.status === 404) {
-      throw new Error(`Version ${version} not found in repository`)
-    }
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    core.debug(`Failed to fetch from raw URL: ${message}. Trying GitHub API...`)
   }
 
-  // Fallback to GitHub API
   try {
-    core.debug(`Falling back to GitHub API for manifest fetch`)
-    const octokit = new Octokit({
-      auth: process.env.GITHUB_TOKEN
-    })
-
-    const response = await octokit.repos.getContent({
-      owner,
-      repo,
-      path: `versions/${version}.json`
-    })
-
-    if (Array.isArray(response.data)) {
-      throw new Error(`Expected a file, got directory`)
-    }
-
-    if (response.data.type !== 'file') {
-      throw new Error(`Expected a file, got ${response.data.type}`)
-    }
-
-    const content = Buffer.from(response.data.content, 'base64').toString('utf-8')
-    const manifest = JSON.parse(content) as VersionManifest
+    const content = await fetchFileFromGitHubApi(owner, repo, `versions/${version}.json`)
+    const manifest = parseManifest(content, version)
+    manifestCache.set(cacheKey, manifest)
     core.info(`Fetched manifest for version ${version} from GitHub API`)
     core.debug(
       `Manifest platforms available: ${Object.keys(manifest.platforms).join(', ')}`
@@ -92,55 +254,30 @@ export async function getVersionManifest(
 }
 
 /**
- * Get latest version number from VERSION file
- * Tries direct URL first, falls back to GitHub API
+ * Get latest version number from VERSION file.
+ * Tries direct URLs first, then falls back to the GitHub API.
  */
 export async function getLatestVersionNumber(
   owner: string,
   repo: string
 ): Promise<string> {
-  // Try direct GitHub raw content URL first
-  const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/master/VERSION`
+  const rawText = await fetchRawFile(owner, repo, 'VERSION')
 
-  try {
-    core.debug(`Attempting to fetch VERSION file from: ${rawUrl}`)
-    const response = await fetch(rawUrl)
-
-    if (response.ok) {
-      const version = (await response.text()).trim()
+  if (rawText !== undefined) {
+    const version = rawText.trim()
+    if (version) {
       core.info(`Latest version from VERSION file: ${version}`)
       return version
     }
-
-    if (response.status === 404) {
-      throw new Error(`VERSION file not found in repository`)
-    }
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    core.debug(`Failed to fetch from raw URL: ${message}. Trying GitHub API...`)
+    core.debug('VERSION file was empty; trying GitHub API')
   }
 
-  // Fallback to GitHub API
   try {
-    const octokit = new Octokit({
-      auth: process.env.GITHUB_TOKEN
-    })
-
-    const response = await octokit.repos.getContent({
-      owner,
-      repo,
-      path: 'VERSION'
-    })
-
-    if (Array.isArray(response.data)) {
-      throw new Error(`Expected a file, got directory`)
+    const version = (await fetchFileFromGitHubApi(owner, repo, 'VERSION')).trim()
+    if (!version) {
+      throw new Error('VERSION file is empty')
     }
 
-    if (response.data.type !== 'file') {
-      throw new Error(`Expected a file, got ${response.data.type}`)
-    }
-
-    const version = Buffer.from(response.data.content, 'base64').toString('utf-8').trim()
     core.info(`Latest version from VERSION file (via API): ${version}`)
     return version
   } catch (error) {
@@ -152,9 +289,9 @@ export async function getLatestVersionNumber(
 }
 
 /**
- * Resolve version manifest
- * If inputVersion is provided, tries to fetch that version's manifest
- * If not provided or not found, fetches the latest version's manifest
+ * Resolve version manifest.
+ * If inputVersion is provided, tries to fetch that version's manifest.
+ * If not provided or not found, fetches the latest version's manifest.
  */
 export async function resolveVersionManifest(
   inputVersion: string | undefined,
@@ -171,12 +308,10 @@ export async function resolveVersionManifest(
   core.info(`Resolving manifest for version: ${version}`)
 
   try {
-    const manifest = await getVersionManifest(version, owner, repo)
-    return manifest
+    return await getVersionManifest(version, owner, repo)
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
 
-    // If user specified a version that doesn't exist, that's a clear error
     if (inputVersion?.trim()) {
       throw new Error(
         `Failed to resolve version ${inputVersion}: ${message}\n` +
@@ -184,7 +319,6 @@ export async function resolveVersionManifest(
       )
     }
 
-    // If we tried to get the latest and it failed, suggest fallback
     throw new Error(
       `Failed to fetch latest version manifest: ${message}\n` +
         `Please check your network connection or specify a version explicitly.`

@@ -1,16 +1,22 @@
 import * as core from '@actions/core'
 import * as fs from 'fs'
 import * as path from 'path'
-import { getPlatform, getCommandLineToolsDir } from './utils'
+import { getPlatform } from './utils'
 import { resolveVersion } from './version'
 import { createEnvConfig, setupEnvironment, setOutputs } from './environment'
-import { installSdk } from './installer'
+import { getMissingSdkPaths, installSdk } from './installer'
 import { restoreSdkFromCache, saveSdkToCache } from './cache'
 
 async function run(): Promise<void> {
   try {
     // Get inputs
     const versionInput = core.getInput('version')
+    const githubToken = core.getInput('github-token')
+    if (githubToken) {
+      // Used only by this process for authenticated manifest API requests.
+      // Unlike core.exportVariable, this is not exposed to later steps.
+      process.env.GITHUB_TOKEN = githubToken
+    }
 
     // Detect platform
     core.info('Detecting platform...')
@@ -31,24 +37,39 @@ async function run(): Promise<void> {
     const commandLineToolsDir = envConfig.commandLineToolDir
 
     // Try to restore from cache
-    const parentDir = path.dirname(commandLineToolsDir)
-    let fromCache = false
+    const versionDir = path.dirname(commandLineToolsDir)
+    let source: 'existing' | 'cache' | 'fresh' = 'fresh'
 
-    if (fs.existsSync(commandLineToolsDir)) {
-      core.info('SDK directory already exists, using it')
-      fromCache = true
+    const hasValidSdk = (): boolean =>
+      fs.existsSync(commandLineToolsDir) &&
+      getMissingSdkPaths(commandLineToolsDir).length === 0
+
+    if (hasValidSdk()) {
+      core.info('A complete SDK installation already exists, using it')
+      source = 'existing'
     } else {
-      // Try cache restore
-      const cacheHit = await restoreSdkFromCache(version, platform, parentDir)
-      fromCache = cacheHit
+      if (fs.existsSync(versionDir)) {
+        core.warning('Existing SDK installation is incomplete, removing it')
+        fs.rmSync(versionDir, { recursive: true, force: true })
+      }
 
-      if (!fromCache) {
+      // Try cache restore even when versionDir does not exist yet.
+      const cacheHit = await restoreSdkFromCache(version, platform, versionDir)
+
+      if (cacheHit && hasValidSdk()) {
+        source = 'cache'
+      } else {
+        if (cacheHit) {
+          core.warning('Restored cache is incomplete, removing it and reinstalling')
+          fs.rmSync(versionDir, { recursive: true, force: true })
+        }
+
         // Install SDK
         core.info('Installing SDK...')
         await installSdk(version, platform, manifestOwner, manifestRepo)
 
         // Save to cache
-        await saveSdkToCache(version, platform, parentDir)
+        await saveSdkToCache(version, platform, versionDir)
       }
     }
 
@@ -59,11 +80,7 @@ async function run(): Promise<void> {
     // Set outputs
     setOutputs(envConfig)
 
-    if (fromCache) {
-      core.info('✓ SDK setup completed (from cache)')
-    } else {
-      core.info('✓ SDK setup completed (fresh install)')
-    }
+    core.info(`✓ SDK setup completed (${source})`)
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     core.setFailed(message)

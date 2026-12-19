@@ -4,9 +4,13 @@ author: 'hhtczengjing'
 
 inputs:
   version:
-    description: 'HarmonyOS Next SDK version (e.g., 5.0.11.100). If not specified, uses the latest version.'
+    description: 'HarmonyOS Next SDK version (e.g., 6.1.0.830). If not specified, uses the latest version.'
     required: false
     default: ''
+  github-token:
+    description: 'GitHub token used for the manifest API fallback.'
+    required: false
+    default: ${{ github.token }}
 
 outputs:
   command-line-tools-path:
@@ -17,5 +21,9 @@ outputs:
     description: 'The path to HDC tools directory'
 
 runs:
-  using: 'node20'
+  using: 'node24'
   main: 'dist-ncc/index.js'
+
+branding:
+  icon: 'download'
+  color: 'blue'

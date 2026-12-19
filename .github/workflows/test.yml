@@ -5,16 +5,79 @@ on:
     branches: [main, master]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
-  test-action:
+  unit-tests:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Build
+        run: npm run build
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Test
+        run: npm run test:ci
+
+  verify-dist:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Build and package
+        run: |
+          npm run build
+          npm run package
+
+      - name: Ensure dist-ncc is up to date
+        run: |
+          if [ -n "$(git status --porcelain -- dist-ncc)" ]; then
+            echo "ERROR: dist-ncc is not up to date. Run 'npm run package' and commit the result."
+            git status --short -- dist-ncc
+            git diff --stat -- dist-ncc
+            exit 1
+          fi
+
+  test-action:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
 
       - name: Test setup-ohos-sdk with latest version
         id: setup-latest
@@ -22,14 +85,17 @@ jobs:
         # No version specified - will use latest
 
       - name: Verify environment variables (latest)
+        shell: bash
         run: |
           echo "COMMANDLINE_TOOLS_VERSION=$COMMANDLINE_TOOLS_VERSION"
           echo "COMMANDLINE_TOOL_DIR=$COMMANDLINE_TOOL_DIR"
           echo "HOS_SDK_HOME=$HOS_SDK_HOME"
+          echo "DEVECO_SDK_HOME=$DEVECO_SDK_HOME"
           echo "HDC_HOME=$HDC_HOME"
           echo "NODE_HOME=$NODE_HOME"
 
       - name: Verify outputs (latest)
+        shell: bash
         run: |
           echo "command-line-tools-path: ${{ steps.setup-latest.outputs.command-line-tools-path }}"
           echo "sdk-home: ${{ steps.setup-latest.outputs.sdk-home }}"
@@ -40,7 +106,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Test setup-ohos-sdk with specific version
         id: setup-specific
@@ -49,6 +115,7 @@ jobs:
           version: '6.1.0.830'
 
       - name: Verify SDK installation
+        shell: bash
         run: |
           echo "SDK Version: ${{ env.COMMANDLINE_TOOLS_VERSION }}"
           if [ ! -d "${{ env.COMMANDLINE_TOOL_DIR }}" ]; then
@@ -62,13 +129,14 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup SDK
         id: sdk
         uses: ./
 
       - name: Test outputs
+        shell: bash
         run: |
           # Verify outputs are not empty
           if [ -z "${{ steps.sdk.outputs.command-line-tools-path }}" ]; then

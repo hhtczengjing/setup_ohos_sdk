@@ -1,5 +1,7 @@
 # GitHub Actions 官方推荐方案对比
 
+> **历史文档**：以下内容记录迁移到 ncc 时的方案对比。当前仓库已使用 `dist-ncc/` 发布，`dist/` 只是编译中间产物且不纳入 git。
+
 ## 📋 概述
 
 GitHub Actions 中 Node.js/JavaScript Action 有 **3 种官方推荐的分发方案**：

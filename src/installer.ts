@@ -13,11 +13,56 @@ import { getVersionManifestData } from './version'
 interface PlatformDownloadInfo {
   url: string
   checksum?: string
+  packageName?: string
 }
 
 /**
- * Get the download URL and checksum for a specific version and platform from manifest
- * Falls back to compatible platform if not found (e.g., linux-x64 -> linux-x86)
+ * Remove query parameters (including signed URL credentials) before logging.
+ */
+function sanitizeUrl(url: string): string {
+  try {
+    const parsed = new URL(url)
+    parsed.search = ''
+    parsed.hash = ''
+    return parsed.toString()
+  } catch {
+    return url.split('?')[0]
+  }
+}
+
+/**
+ * Remove a temporary file without failing the installation if cleanup fails.
+ */
+function removeFileQuietly(filePath: string): void {
+  try {
+    fs.rmSync(filePath, { force: true })
+  } catch (error) {
+    core.debug(
+      `Failed to remove temporary file ${filePath}: ${
+        error instanceof Error ? error.message : String(error)
+      }`
+    )
+  }
+}
+
+/**
+ * Get a safe package filename for logs and format detection.
+ */
+export function getPackageFileName(url: string, packageName?: string): string {
+  if (packageName) {
+    return packageName
+  }
+
+  try {
+    return path.basename(new URL(url).pathname) || 'sdk-package'
+  } catch {
+    return path.basename(url.split('?')[0]) || 'sdk-package'
+  }
+}
+
+/**
+ * Get the download URL and checksum for a specific version and platform from
+ * the manifest, trying known legacy platform aliases.
  */
 export async function getDownloadUrl(
   version: string,
@@ -27,51 +72,78 @@ export async function getDownloadUrl(
 ): Promise<PlatformDownloadInfo> {
   const manifest = await getVersionManifestData(version, owner, repo)
 
-  // Map internal platform names to manifest platform names
-  // Manifest uses: windows-x64, linux-x64, mac-x64, mac-arm64
-  // Internal uses: windows-x64, linux-x64, linux-x86, macos-x64, macos-x86, macos-arm64
-  const manifestPlatformName = getManifestPlatformName(platform)
+  // Map internal platform names to manifest platform names. Some older
+  // manifests used mac-x64/mac-arm64 instead of macos-x86/macos-arm64.
+  const manifestPlatformNames = getManifestPlatformNames(platform)
 
-  core.debug(`Platform mapping: internal '${platform}' -> manifest '${manifestPlatformName}'`)
+  core.debug(
+    `Platform mapping: internal '${platform}' -> manifest one of [${manifestPlatformNames.join(', ')}]`
+  )
   core.debug(`Available platforms in manifest: ${Object.keys(manifest.platforms).join(', ')}`)
 
-  const platformInfo = manifest.platforms[manifestPlatformName]
+  const manifestPlatformName = manifestPlatformNames.find(
+    name => manifest.platforms[name]
+  )
+  const platformInfo = manifestPlatformName
+    ? manifest.platforms[manifestPlatformName]
+    : undefined
 
-  if (!platformInfo) {
+  if (!platformInfo || !manifestPlatformName) {
     const availablePlatforms = Object.keys(manifest.platforms).join(', ')
+    const harmonyOsOnly =
+      Object.prototype.hasOwnProperty.call(manifest.platforms, 'harmonyos') &&
+      Object.keys(manifest.platforms).length === 1
+    const packageFormatHint = harmonyOsOnly
+      ? '\nThis release only provides a unified "harmonyos" .tar.gz package, which is not supported by this action.'
+      : ''
+
     throw new Error(
-      `Platform '${platform}' (mapped to '${manifestPlatformName}') not found in version manifest for ${version}.\n` +
-      `Available platforms: ${availablePlatforms}`
+      `Platform '${platform}' (looked for '${manifestPlatformNames.join("', '")}') not found in version manifest for ${version}.\n` +
+      `Available platforms: ${availablePlatforms}${packageFormatHint}`
     )
   }
 
-  core.debug(`Download URL: ${platformInfo.downloadUrl}`)
+  if (!platformInfo.downloadUrl) {
+    throw new Error(
+      `Platform '${manifestPlatformName}' in version ${version} does not contain a download URL`
+    )
+  }
+
+  const packageName = getPackageFileName(platformInfo.downloadUrl, platformInfo.packageName)
+  if (!packageName.toLowerCase().endsWith('.zip')) {
+    throw new Error(
+      `Unsupported package format for ${manifestPlatformName} in version ${version}: ${packageName}. ` +
+        'Only .zip SDK packages are currently supported.'
+    )
+  }
+
+  core.debug(`Matched manifest platform: ${manifestPlatformName}`)
+  core.debug(`Download URL: ${sanitizeUrl(platformInfo.downloadUrl)}`)
   core.debug(`Checksum: ${platformInfo.sha256 || 'not provided'}`)
 
   return {
     url: platformInfo.downloadUrl,
-    checksum: platformInfo.sha256
+    checksum: platformInfo.sha256,
+    packageName
   }
 }
 
 /**
- * Map internal platform name to manifest platform name
+ * Map internal platform name to possible manifest platform names.
  */
-function getManifestPlatformName(platform: Platform): string {
-  const platformMap: Record<Platform, string> = {
-    'windows-x64': 'windows-x64',
-    'linux-x64': 'linux-x64',
-    'linux-x86': 'linux-x64',  // Fallback to linux-x64
-    'macos-x64': 'macos-x86',  // Map to macos-x86 in manifest
-    'macos-x86': 'macos-x86',
-    'macos-arm64': 'macos-arm64'
+function getManifestPlatformNames(platform: Platform): string[] {
+  const platformMap: Record<Platform, string[]> = {
+    'windows-x64': ['windows-x64'],
+    'linux-x64': ['linux-x64'],
+    'linux-arm64': ['linux-arm64'],
+    'linux-x86': ['linux-x64', 'linux-x86'],
+    'macos-x64': ['macos-x86', 'mac-x64', 'macos-x64'],
+    'macos-x86': ['macos-x86', 'mac-x64', 'macos-x64'],
+    'macos-arm64': ['macos-arm64', 'mac-arm64']
   }
   return platformMap[platform]
 }
 
-/**
- * Get fallback manifest platform for compatibility
- */
 /**
  * Download result with path and checksum
  */
@@ -91,22 +163,27 @@ export async function downloadPackage(
   retries: number = 3
 ): Promise<DownloadResult> {
   const downloadInfo = await getDownloadUrl(version, platform, owner, repo)
-  const packageName = path.basename(downloadInfo.url)
+  const packageName = getPackageFileName(downloadInfo.url, downloadInfo.packageName)
 
   core.info(`Downloading ${packageName}...`)
-  core.debug(`Download URL: ${downloadInfo.url}`)
+  core.debug(`Download URL: ${sanitizeUrl(downloadInfo.url)}`)
 
   let lastError: Error | undefined
   for (let attempt = 1; attempt <= retries; attempt++) {
+    let downloadPath: string | undefined
+
     try {
       core.info(`Download attempt ${attempt}/${retries}`)
-      core.debug(`Starting download from: ${downloadInfo.url}`)
+      core.debug(`Starting download from: ${sanitizeUrl(downloadInfo.url)}`)
 
-      const downloadPath = await tc.downloadTool(downloadInfo.url)
+      downloadPath = await tc.downloadTool(downloadInfo.url)
 
       core.info(`Downloaded to: ${downloadPath}`)
       const stats = fs.statSync(downloadPath)
       core.debug(`Downloaded file size: ${(stats.size / 1024 / 1024).toFixed(2)} MB`)
+
+      // Verify as part of the retry loop so a corrupted download is retried.
+      await verifyPackageChecksum(downloadPath, downloadInfo.checksum)
 
       return {
         path: downloadPath,
@@ -116,8 +193,12 @@ export async function downloadPackage(
       lastError = error instanceof Error ? error : new Error(String(error))
       core.warning(`Download attempt ${attempt} failed: ${lastError.message}`)
 
+      if (downloadPath) {
+        removeFileQuietly(downloadPath)
+      }
+
       if (attempt < retries) {
-        const waitTime = 2000 * attempt
+        const waitTime = Math.min(2000 * 2 ** (attempt - 1), 30000)
         core.info(`Waiting ${waitTime}ms before retry (attempt ${attempt}/${retries})...`)
         await new Promise(resolve => setTimeout(resolve, waitTime))
       } else {
@@ -127,8 +208,8 @@ export async function downloadPackage(
   }
 
   throw new Error(
-    `Failed to download SDK for version ${version} after ${retries} attempts.\n` +
-      `URL: ${downloadInfo.url}\n` +
+    `Failed to download and verify SDK for version ${version} after ${retries} attempts.\n` +
+      `URL: ${sanitizeUrl(downloadInfo.url)}\n` +
       `Last error: ${lastError?.message}`
   )
 }
@@ -188,7 +269,6 @@ export async function verifyPackageChecksum(
  */
 export async function extractPackage(
   downloadPath: string,
-  platform: Platform,
   extractDir: string
 ): Promise<string> {
   core.info(`Extracting package to ${extractDir}...`)
@@ -219,30 +299,77 @@ export async function extractPackage(
   }
 }
 
-/**
- * Verify the extracted SDK structure
- */
-export async function verifySdkStructure(commandLineToolsDir: string): Promise<void> {
-  core.info('Verifying SDK structure...')
+export interface MissingSdkPath {
+  relPath: string
+  desc: string
+}
 
-  const requiredDirs = [
-    { path: 'bin', desc: 'bin directory' },
-    { path: 'sdk/default/openharmony/toolchains', desc: 'HDC toolchains directory' },
-    { path: 'tool/node/bin', desc: 'Node.js bin directory' }
+/**
+ * Return the required SDK paths that are missing or have the wrong type.
+ */
+export function getMissingSdkPaths(
+  commandLineToolsDir: string,
+  nodePlatform: NodeJS.Platform = process.platform
+): MissingSdkPath[] {
+  const requiredPaths: Array<MissingSdkPath & { kind: 'file' | 'directory' }> = [
+    { relPath: 'bin', desc: 'bin directory', kind: 'directory' },
+    {
+      relPath: path.join('sdk', 'default', 'openharmony', 'toolchains'),
+      desc: 'HDC toolchains directory',
+      kind: 'directory'
+    }
   ]
 
-  const missingDirs: string[] = []
+  if (nodePlatform === 'win32') {
+    requiredPaths.push({
+      relPath: path.join('tool', 'node', 'node.exe'),
+      desc: 'Node.js executable',
+      kind: 'file'
+    })
+  } else {
+    requiredPaths.push({
+      relPath: path.join('tool', 'node', 'bin'),
+      desc: 'Node.js bin directory',
+      kind: 'directory'
+    })
+  }
 
-  for (const { path: relPath, desc } of requiredDirs) {
+  const missing: MissingSdkPath[] = []
+
+  for (const { relPath, desc, kind } of requiredPaths) {
     const fullPath = path.join(commandLineToolsDir, relPath)
-    if (!fs.existsSync(fullPath)) {
-      missingDirs.push(`${desc} (${relPath})`)
+    let valid = false
+
+    try {
+      const stat = fs.statSync(fullPath)
+      valid = kind === 'file' ? stat.isFile() : stat.isDirectory()
+    } catch {
+      valid = false
+    }
+
+    if (!valid) {
+      missing.push({ relPath, desc })
     }
   }
 
-  if (missingDirs.length > 0) {
+  return missing
+}
+
+/**
+ * Verify the extracted SDK structure
+ */
+export async function verifySdkStructure(
+  commandLineToolsDir: string,
+  nodePlatform: NodeJS.Platform = process.platform
+): Promise<void> {
+  core.info('Verifying SDK structure...')
+
+  const missingPaths = getMissingSdkPaths(commandLineToolsDir, nodePlatform)
+
+  if (missingPaths.length > 0) {
+    const missingDescriptions = missingPaths.map(({ relPath, desc }) => `${desc} (${relPath})`)
     throw new Error(
-      `SDK structure verification failed. Missing directories:\n  - ${missingDirs.join('\n  - ')}`
+      `SDK structure verification failed. Missing or invalid paths:\n  - ${missingDescriptions.join('\n  - ')}`
     )
   }
 
@@ -267,13 +394,62 @@ export async function setExecutablePermissions(commandLineToolsDir: string): Pro
     }
 
     // Make Node.js executable
-    const nodeDir = path.join(commandLineToolsDir, 'tool/node/bin')
+    const nodeDir = path.join(commandLineToolsDir, 'tool', 'node', 'bin')
     if (fs.existsSync(nodeDir)) {
       await exec.exec('chmod', ['-R', '+x', nodeDir])
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     core.warning(`Failed to set executable permissions: ${message}`)
+  }
+}
+
+/**
+ * A directory looks like the command-line-tools root when it contains either
+ * the bin directory or the sdk directory.
+ */
+function looksLikeSdkRoot(dir: string): boolean {
+  return (
+    fs.existsSync(path.join(dir, 'bin')) || fs.existsSync(path.join(dir, 'sdk'))
+  )
+}
+
+/**
+ * Normalize the three possible zip layouts:
+ *   1. command-line-tools/... (standard)
+ *   2. some-other-root/{bin,sdk,...}
+ *   3. bin,sdk,... directly in the extraction directory
+ */
+export function normalizeExtractedLayout(extractDir: string, targetDir: string): void {
+  if (looksLikeSdkRoot(targetDir)) {
+    return
+  }
+
+  const candidates = fs
+    .readdirSync(extractDir, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && entry.name !== '__MACOSX')
+    .map(entry => path.join(extractDir, entry.name))
+    .filter(dir => looksLikeSdkRoot(dir))
+
+  if (candidates.length > 0) {
+    const sourceDir = candidates[0]
+    core.info(`Found SDK root in nested directory: ${path.basename(sourceDir)}`)
+    fs.rmSync(targetDir, { recursive: true, force: true })
+    fs.renameSync(sourceDir, targetDir)
+    return
+  }
+
+  if (looksLikeSdkRoot(extractDir)) {
+    core.info('SDK contents were extracted directly into the version directory')
+    fs.mkdirSync(targetDir, { recursive: true })
+    const targetName = path.basename(targetDir)
+
+    for (const entry of fs.readdirSync(extractDir)) {
+      if (entry === targetName) {
+        continue
+      }
+      fs.renameSync(path.join(extractDir, entry), path.join(targetDir, entry))
+    }
   }
 }
 
@@ -288,6 +464,7 @@ export async function installSdk(
 ): Promise<string> {
   const commandLineToolsDir = getCommandLineToolsDir(version)
   const installBaseDir = getInstallBaseDir()
+  const finalDir = path.join(installBaseDir, version)
 
   core.info(`=== SDK Installation Started ===`)
   core.debug(`Detected platform: ${platform}`)
@@ -295,85 +472,41 @@ export async function installSdk(
   core.debug(`Installation base directory: ${installBaseDir}`)
   core.debug(`Target command-line-tools directory: ${commandLineToolsDir}`)
 
-  // If already installed, return the path
-  if (fs.existsSync(commandLineToolsDir)) {
-    core.info(`SDK already installed at ${commandLineToolsDir}`)
-    return commandLineToolsDir
+  // Reuse a complete installation, but remove partial leftovers so a failed
+  // or interrupted previous run cannot be mistaken for a valid SDK.
+  if (fs.existsSync(finalDir)) {
+    if (getMissingSdkPaths(commandLineToolsDir).length === 0) {
+      core.info(`SDK already installed at ${commandLineToolsDir}`)
+      return commandLineToolsDir
+    }
+
+    core.warning('Existing SDK installation is incomplete, removing it before reinstalling')
+    fs.rmSync(finalDir, { recursive: true, force: true })
   }
 
   // Download the package
   core.info(`Starting SDK download...`)
-  const downloadResult = await downloadPackage(version, platform, owner, repo)
-  const downloadPath = downloadResult.path
+  const { path: downloadPath } = await downloadPackage(version, platform, owner, repo)
 
   try {
-    // Verify checksum if provided
-    await verifyPackageChecksum(downloadPath, downloadResult.checksum)
-
     // Ensure base directory exists
-    const finalDir = path.join(installBaseDir, version)
     if (!fs.existsSync(finalDir)) {
       fs.mkdirSync(finalDir, { recursive: true })
       core.debug(`Created directory: ${finalDir}`)
     }
 
-    // Extract directly to final location
-    // This preserves symlinks on Linux/macOS
+    // Extract directly to final location. Native unzip preserves symlinks on
+    // Linux/macOS; tool-cache handles Windows.
     core.info('Extracting SDK package...')
-    const extractedPath = await extractPackage(downloadPath, platform, finalDir)
+    const extractedPath = await extractPackage(downloadPath, finalDir)
 
-    // Check what was actually extracted
     const extractedContents = fs.readdirSync(extractedPath)
     core.debug(`Extracted contents: ${extractedContents.join(', ')}`)
     core.debug(`Extracted path: ${extractedPath}`)
     core.debug(`Expected final path: ${commandLineToolsDir}`)
 
-    // Handle different extraction scenarios
-    // On Windows: tc.extractZip() might return the command-line-tools directory directly
-    // On Linux/macOS: unzip might extract to a parent directory with command-line-tools inside
+    normalizeExtractedLayout(finalDir, commandLineToolsDir)
 
-    // Normalize paths for comparison (handle Windows path separator differences)
-    const normalizeForComparison = (p: string) => path.resolve(p).toLowerCase()
-    const normalizedExtractedPath = normalizeForComparison(extractedPath)
-    const normalizedCommandLineToolsDir = normalizeForComparison(commandLineToolsDir)
-
-    const possibleNestedDir = path.join(extractedPath, 'command-line-tools')
-    const normalizedPossibleNestedDir = normalizeForComparison(possibleNestedDir)
-
-    // Check if the nested directory exists and is different from target
-    const hasNestedDir = fs.existsSync(possibleNestedDir)
-
-    core.debug(`Has nested command-line-tools: ${hasNestedDir}`)
-    core.debug(`Normalized extracted: ${normalizedExtractedPath}`)
-    core.debug(`Normalized target: ${normalizedCommandLineToolsDir}`)
-    core.debug(`Normalized nested: ${normalizedPossibleNestedDir}`)
-
-    if (hasNestedDir && normalizedPossibleNestedDir !== normalizedCommandLineToolsDir) {
-      // Case 1: Nested structure - need to flatten
-      core.info('Detected nested command-line-tools directory structure')
-
-      // Verify the nested directory has SDK structure before moving
-      const nestedBin = path.join(possibleNestedDir, 'bin')
-      const nestedSdk = path.join(possibleNestedDir, 'sdk')
-
-      if (fs.existsSync(nestedBin) || fs.existsSync(nestedSdk)) {
-        core.info('Flattening nested command-line-tools directory...')
-
-        // Remove existing directory if it exists
-        if (fs.existsSync(commandLineToolsDir)) {
-          fs.rmSync(commandLineToolsDir, { recursive: true, force: true })
-        }
-
-        // Rename the nested directory to the final location
-        fs.renameSync(possibleNestedDir, commandLineToolsDir)
-        core.debug(`Moved: ${possibleNestedDir} -> ${commandLineToolsDir}`)
-      }
-    } else if (normalizedExtractedPath === normalizedCommandLineToolsDir) {
-      // Case 2: Already at the correct location (likely Windows with tc.extractZip)
-      core.info('SDK extracted directly to final location')
-    }
-
-    // Verify the structure at the command line tools directory
     await verifySdkStructure(commandLineToolsDir)
 
     // Set executable permissions
@@ -385,7 +518,10 @@ export async function installSdk(
   } catch (error) {
     // Clean up on failure
     core.error(`SDK installation failed, cleaning up...`)
-    fs.rmSync(path.join(installBaseDir, version), { recursive: true, force: true })
+    fs.rmSync(finalDir, { recursive: true, force: true })
     throw error
+  } finally {
+    // The downloaded archive is only needed for this installation.
+    removeFileQuietly(downloadPath)
   }
 }

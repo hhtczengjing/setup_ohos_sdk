@@ -74,7 +74,7 @@ export async function resolveVersion(
 
   if (!isValidVersion(version)) {
     throw new Error(
-      `Invalid version format: ${version}. Expected format: X.X.X.X (e.g., 5.0.11.100)`
+      `Invalid version format: ${version}. Expected format: X.X.X.X (e.g., 6.1.0.830)`
     )
   }
 
@@ -87,7 +87,7 @@ export async function resolveVersion(
     const message = error instanceof Error ? error.message : String(error)
     throw new Error(
       `Version ${version} is not available: ${message}\n` +
-        `Available versions can be found at: https://github.com/${owner}/${repo}/tree/main/versions`
+        `Available versions can be found at: https://github.com/${owner}/${repo}/tree/master/versions`
     )
   }
 }

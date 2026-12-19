@@ -23,12 +23,8 @@ export async function restoreSdkFromCache(
   try {
     core.info(`Trying to restore SDK from cache (key: ${cacheKey})...`)
 
-    // Check if path exists first
-    if (!fs.existsSync(cachePath)) {
-      core.info('Cache path does not exist, skipping cache restore')
-      return false
-    }
-
+    // Do not require cachePath to exist here: on a fresh runner the directory
+    // is created by restoreCache after the archive is downloaded.
     const restoredKey = await cache.restoreCache([cachePath], cacheKey)
 
     if (restoredKey) {
@@ -64,8 +60,8 @@ export async function saveSdkToCache(
 
     core.info(`Saving SDK to cache (key: ${cacheKey})...`)
 
-    const savedKey = await cache.saveCache([cachePath], cacheKey)
-    core.info(`Successfully saved to cache (key: ${savedKey})`)
+    const cacheId = await cache.saveCache([cachePath], cacheKey)
+    core.info(`Successfully saved to cache (cache id: ${cacheId})`)
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     // Don't fail the action if caching fails
