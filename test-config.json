@@ -1,17 +1,17 @@
 {
-  "description": "Test configuration for ohos_command_line_tools repository integration",
+  "description": "Reference snapshot for integration tests against ohos_command_line_tools. Tests do not load this file; use TEST_REPO_OWNER, TEST_REPO_NAME, and TEST_VERSION to override them.",
   "repositories": [
     {
       "name": "Official OpenHarmony Repository",
       "owner": "openharmony",
       "repo": "ohos_command_line_tools",
-      "notes": "Official OpenHarmony repository (may have different manifest structure)"
+      "notes": "Alternative repository; its manifest structure has not been verified by this project."
     },
     {
       "name": "Community Fork - hhtczengjing",
       "owner": "hhtczengjing",
       "repo": "ohos_command_line_tools",
-      "notes": "Verified to have correct platform names: windows-x64, linux-x64, macos-x86, macos-arm64",
+      "notes": "Default integration-test repository",
       "testVersions": [
         {
           "version": "6.1.0.830",
@@ -22,18 +22,29 @@
     }
   ],
   "platformMapping": {
-    "description": "How internal platform names map to manifest platform names",
-    "windows-x64": "windows-x64",
-    "linux-x64": "linux-x64",
-    "linux-x86": "linux-x64 (fallback)",
-    "macos-x64": "macos-x86",
-    "macos-x86": "macos-x86",
-    "macos-arm64": "macos-arm64"
+    "description": "Manifest names are tried in order; the first available platform entry wins.",
+    "resolutionOrder": {
+      "windows-x64": ["windows-x64"],
+      "linux-x64": ["linux-x64"],
+      "linux-arm64": ["linux-arm64"],
+      "linux-x86": ["linux-x64", "linux-x86"],
+      "macos-x64": ["macos-x86", "mac-x64", "macos-x64"],
+      "macos-x86": ["macos-x86", "mac-x64", "macos-x64"],
+      "macos-arm64": ["macos-arm64", "mac-arm64"]
+    },
+    "automaticallyDetected": [
+      "windows-x64",
+      "linux-x64",
+      "linux-arm64",
+      "macos-x64",
+      "macos-arm64"
+    ],
+    "notes": "linux-x86 and macos-x86 are compatibility aliases retained in the mapping code; current platform detection does not return them."
   },
-  "testInstructions": "Run integration tests to verify real manifest structure:",
   "commands": {
     "test": "npm test",
-    "test:integration": "npm test -- integration.test.ts",
-    "verify:manifest": "curl -s https://raw.githubusercontent.com/hhtczengjing/ohos_command_line_tools/master/versions/6.1.0.830.json | jq '.platforms | keys'"
+    "test:ci": "npm run test:ci",
+    "test:integration": "npm test -- integration.test.ts --runInBand",
+    "verify:manifest": "curl -fsSL https://raw.githubusercontent.com/hhtczengjing/ohos_command_line_tools/master/versions/6.1.0.830.json | jq '.buildVersion, (.platforms | keys)'"
   }
 }

@@ -89,6 +89,6 @@ describe('Integration - Manifest and Version', () => {
         expect(manifest.platforms['mac-x64']).toBeUndefined()
         expect(manifest.platforms['mac-arm64']).toBeUndefined()
       }
-    }, 60000) // Allow raw + API fallback and retries
+    }, 180000) // Allow both raw branches, API fallback, and retries to finish before the network-unavailable skip
   })
 })
