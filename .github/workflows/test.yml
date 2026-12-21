@@ -79,7 +79,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Test setup-ohos-sdk with latest version
+      - name: Test setup_ohos_sdk with latest version
         id: setup-latest
         uses: ./
         # No version specified - will use latest
@@ -108,7 +108,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Test setup-ohos-sdk with specific version
+      - name: Test setup_ohos_sdk with specific version
         id: setup-specific
         uses: ./
         with:

@@ -1,6 +1,6 @@
 # @vercel/ncc 方案详细介绍
 
-> **历史文档**：以下内容记录 ncc 迁移方案。当前发布入口为 `dist-ncc/index.js`，`dist/` 不纳入 git。
+> **已归档（2026-12-21）**：本文记录 ncc 迁移前后的方案说明和历史配置示例。文中“当前方案”“迁移清单”等表述不代表仓库现状；当前运行时为 `node24`，发布入口为 `dist-ncc/index.js`，`dist/` 不纳入 git。实际开发与发布流程见 [DEVELOPMENT.md](./DEVELOPMENT.md)。
 
 ## 📋 目录
 1. [基础概念](#基础概念)
@@ -478,9 +478,9 @@ git tag v1.0.0
 git push origin v1.0.0
 
 # GitHub Actions marketplace 使用
-# uses: hhtczengjing/setup-ohos-sdk@v1.0.0
-# uses: hhtczengjing/setup-ohos-sdk@v1      # 最新 1.x
-# uses: hhtczengjing/setup-ohos-sdk@main    # 最新代码
+# uses: hhtczengjing/setup_ohos_sdk@v1.0.0
+# uses: hhtczengjing/setup_ohos_sdk@v1      # 最新 1.x
+# uses: hhtczengjing/setup_ohos_sdk@main    # 最新代码
 ```
 
 ### 3️⃣ 许可证处理
